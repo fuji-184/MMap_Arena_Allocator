@@ -1,5 +1,3 @@
-#![feature(allocator_api)]
-
 use std::alloc::{AllocError, Allocator, Layout};
 use std::cell::UnsafeCell;
 use std::marker::PhantomData;
