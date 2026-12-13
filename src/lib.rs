@@ -1,3 +1,5 @@
+#![feature(allocator_api)]
+
 use std::alloc::{AllocError, Allocator, Layout};
 use std::cell::UnsafeCell;
 use std::marker::PhantomData;
@@ -77,6 +79,49 @@ unsafe impl Allocator for MmapArena {
 
     #[inline(always)]
     unsafe fn deallocate(&self, _ptr: NonNull<u8>, _layout: Layout) {}
+
+    #[inline(always)]
+    unsafe fn grow(
+        &self,
+        ptr: NonNull<u8>,
+        old_layout: Layout,
+        new_layout: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        let old_size = old_layout.size();
+        let new_size = new_layout.size();
+
+        if old_size == 0 {
+            return self.allocate(new_layout);
+        }
+
+        let new_offset = (ptr.as_ptr() as usize - self.start as usize) + new_size;
+        if new_offset > self.size {
+            return Err(AllocError);
+        }
+
+        unsafe { *self.offset.get() = new_offset };
+        Ok(NonNull::slice_from_raw_parts(ptr, new_size))
+    }
+
+    #[inline(always)]
+    unsafe fn shrink(
+        &self,
+        ptr: NonNull<u8>,
+        _old_layout: Layout,
+        new_layout: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        let new_size = new_layout.size();
+        let new_align = new_layout.align();
+
+        if new_size == 0 {
+            let align_ptr = unsafe { NonNull::new_unchecked(new_align as *mut u8) };
+            return Ok(NonNull::slice_from_raw_parts(align_ptr, 0));
+        }
+
+        let new_offset = (ptr.as_ptr() as usize - self.start as usize) + new_size;
+        unsafe { *self.offset.get() = new_offset };
+        Ok(NonNull::slice_from_raw_parts(ptr, new_size))
+    }
 }
 
 impl Drop for MmapArena {
@@ -206,6 +251,26 @@ unsafe impl<const N: usize> Allocator for ArenaLease<N> {
     #[inline(always)]
     unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
         unsafe { self.arena.deallocate(ptr, layout) }
+    }
+
+    #[inline(always)]
+    unsafe fn grow(
+        &self,
+        ptr: NonNull<u8>,
+        old_layout: Layout,
+        new_layout: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        unsafe { self.arena.grow(ptr, old_layout, new_layout) }
+    }
+
+    #[inline(always)]
+    unsafe fn shrink(
+        &self,
+        ptr: NonNull<u8>,
+        old_layout: Layout,
+        new_layout: Layout,
+    ) -> Result<NonNull<[u8]>, AllocError> {
+        unsafe { self.arena.shrink(ptr, old_layout, new_layout) }
     }
 }
 
