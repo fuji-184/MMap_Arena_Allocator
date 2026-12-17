@@ -4,6 +4,8 @@ use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::ptr::{self, NonNull};
 
+const HUGE_PAGE_SIZE: usize = 2 * 1024 * 1024; // 2 MB
+
 pub struct MmapArena {
     start: *mut u8,
     size: usize,
@@ -13,10 +15,12 @@ pub struct MmapArena {
 
 impl MmapArena {
     pub fn new(virtual_size: usize) -> Self {
+        let aligned_size = (virtual_size + HUGE_PAGE_SIZE - 1) & !(HUGE_PAGE_SIZE - 1);
+
         let ptr = unsafe {
             libc::mmap(
                 ptr::null_mut(),
-                virtual_size,
+                aligned_size,
                 libc::PROT_READ | libc::PROT_WRITE,
                 libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
                 -1,
@@ -26,9 +30,14 @@ impl MmapArena {
         if ptr == libc::MAP_FAILED {
             panic!("mmap failed");
         }
+
+        unsafe {
+            libc::madvise(ptr, aligned_size, libc::MADV_HUGEPAGE);
+        }
+
         Self {
             start: ptr as *mut u8,
-            size: virtual_size,
+            size: aligned_size,
             offset: UnsafeCell::new(0),
             _not_send_sync: PhantomData,
         }
